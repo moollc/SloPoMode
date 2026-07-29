@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SlopoMode — prompt diff</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #111214;
+    --panel: #17181b;
+    --border: #2a2b2f;
+    --text: #e6e6e6;
+    --muted: #8a8d93;
+    --add: #143d24;
+    --add-text: #6fd68f;
+    --del: #3d1414;
+    --del-text: #d68a8a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    background: var(--bg);
+    color: var(--text);
+  }
+  header {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header .status { font-size: 12px; color: var(--muted); }
+  main {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    height: calc(100vh - 49px);
+  }
+  nav {
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    padding: 8px;
+  }
+  nav button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: none;
+    color: var(--text);
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+  }
+  nav button:hover { background: var(--panel); }
+  nav button.active { background: var(--panel); color: #fff; box-shadow: inset 2px 0 0 #5b9dff; }
+  section { padding: 16px 20px; overflow-y: auto; }
+  .filename { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+  pre.diff {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    margin: 0 0 20px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .diff .add { background: var(--add); color: var(--add-text); display: block; }
+  .diff .del { background: var(--del); color: var(--del-text); display: block; }
+  .diff .ctx { color: var(--muted); display: block; }
+  .diff .hunk { color: #5b9dff; display: block; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 8px; }
+  pre.content {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .section { margin: 0 0 14px; }
+  .section .sectitle {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    color: #5b9dff;
+    margin: 0 0 6px;
+    font-weight: 600;
+  }
+  .section pre.content { margin: 0; }
+  .refrow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: 0 0 20px;
+  }
+  .refrow figure {
+    margin: 0;
+    width: 140px;
+  }
+  .refrow img {
+    width: 140px;
+    height: 140px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    display: block;
+  }
+  .refrow figcaption {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 4px;
+    word-break: break-all;
+    line-height: 1.3;
+  }
+  .refrow .broken {
+    width: 140px;
+    height: 140px;
+    border-radius: 8px;
+    border: 1px dashed var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 11px;
+    text-align: center;
+    padding: 8px;
+  }
+  .empty { color: var(--muted); padding: 40px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SlopoMode / prompts</h1>
+  <span class="status" id="status">connecting…</span>
+</header>
+<main>
+  <nav id="fileList"></nav>
+  <section id="detail"><div class="empty">Waiting for a prompt file…</div></section>
+</main>
+<script>
+  const files = new Map(); // filename -> {content, diff, ts}
+  let active = null;
+
+  const statusEl = document.getElementById('status');
+  const listEl = document.getElementById('fileList');
+  const detailEl = document.getElementById('detail');
+
+  function renderDiff(diffText) {
+    if (!diffText.trim()) return '<span class="ctx">(no changes vs last commit)</span>';
+    return diffText.split('\n').map(line => {
+      const esc = line.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+      if (line.startsWith('+') && !line.startsWith('+++')) return `<span class="add">${esc}</span>`;
+      if (line.startsWith('-') && !line.startsWith('---')) return `<span class="del">${esc}</span>`;
+      if (line.startsWith('@@')) return `<span class="hunk">${esc}</span>`;
+      return `<span class="ctx">${esc}</span>`;
+    }).join('\n');
+  }
+
+  function renderList() {
+    listEl.innerHTML = '';
+    [...files.keys()].sort().forEach(name => {
+      const btn = document.createElement('button');
+      btn.textContent = name;
+      if (name === active) btn.classList.add('active');
+      btn.onclick = () => { active = name; renderList(); renderDetail(); };
+      listEl.appendChild(btn);
+    });
+  }
+
+  function splitIntoSections(content) {
+    // Splits on lines like "## Section Title". Text before the first
+    // header (if any) becomes an untitled leading section.
+    const lines = content.split('\n');
+    const sections = [];
+    let current = { title: null, body: [] };
+    const headerRe = /^##\s+(.+?)\s*$/;
+    for (const line of lines) {
+      const m = line.match(headerRe);
+      if (m) {
+        if (current.title !== null || current.body.some(l => l.trim())) sections.push(current);
+        current = { title: m[1], body: [] };
+      } else {
+        current.body.push(line);
+      }
+    }
+    if (current.title !== null || current.body.some(l => l.trim())) sections.push(current);
+    return sections;
+  }
+
+  function renderRefRow(section) {
+    const paths = section.body.map(l => l.trim()).filter(Boolean);
+    if (!paths.length) return '';
+    const figs = paths.map(p => {
+      const src = `/image?path=${encodeURIComponent(p)}`;
+      const name = p.split('/').pop();
+      return `<figure>
+        <img src="${src}" alt="${name}" onerror="this.outerHTML='<div class=&quot;broken&quot;>missing:<br>${name}</div>'">
+        <figcaption>${name}</figcaption>
+      </figure>`;
+    }).join('');
+    return `<h2>Reference Images</h2><div class="refrow">${figs}</div>`;
+  }
+
+  function renderDetail() {
+    if (!active || !files.has(active)) {
+      detailEl.innerHTML = '<div class="empty">Waiting for a prompt file…</div>';
+      return;
+    }
+    const f = files.get(active);
+    const allSections = splitIntoSections(f.content);
+    const refSection = allSections.find(s => (s.title || '').trim().toLowerCase() === 'reference images');
+    const sections = allSections.filter(s => s !== refSection);
+    const refHtml = refSection ? renderRefRow(refSection) : '';
+    const sectionsHtml = sections.map(s => `
+      <div class="section">
+        ${s.title ? `<div class="sectitle">${s.title.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</div>` : ''}
+        <pre class="content"></pre>
+      </div>
+    `).join('');
+    detailEl.innerHTML = `
+      <div class="filename">${active} — updated ${new Date(f.ts * 1000).toLocaleTimeString()}</div>
+      ${refHtml}
+      <h2>Diff vs last commit</h2>
+      <pre class="diff">${renderDiff(f.diff)}</pre>
+      <h2>Current content</h2>
+      ${sectionsHtml}
+    `;
+    detailEl.querySelectorAll('.section pre.content').forEach((el, i) => {
+      el.textContent = sections[i].body.join('\n').trim();
+    });
+  }
+
+  function ingest(payload) {
+    files.set(payload.file, payload);
+    if (!active) active = payload.file;
+    renderList();
+    if (active === payload.file) renderDetail();
+  }
+
+  fetch('/snapshot').then(r => r.json()).then(items => {
+    items.forEach(ingest);
+  }).catch(() => {});
+
+  const es = new EventSource('/events');
+  es.onopen = () => statusEl.textContent = 'live';
+  es.onerror = () => statusEl.textContent = 'reconnecting…';
+  es.onmessage = (e) => {
+    try { ingest(JSON.parse(e.data)); } catch (err) { console.error(err); }
+  };
+</script>
+</body>
+</html>

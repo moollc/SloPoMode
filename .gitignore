@@ -1,0 +1,28 @@
+# Local media and outputs — never ship
+cache/*
+!cache/.gitkeep
+prompts/**/*.md
+prompts/**/*.txt
+!prompts/examples/.gitkeep
+
+# Rust
+tools/prompt-diff-server/target/
+**/*.rs.bk
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Secrets
+.env
+.env.*
+*.pem
